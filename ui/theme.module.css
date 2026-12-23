@@ -1,0 +1,56 @@
+/*
+ * saiverse-srd-display-addon Panel のテーマ変数 (light / dark 両対応)。
+ * Panel.tsx が side-effect import して取り込み、inline style の var(--srd-*) から参照する。
+ */
+
+:global(:root) {
+    --srd-card-bg: #f8fafc;
+    --srd-ok-bg: #dcfce7;
+    --srd-ok-fg: #166534;
+    --srd-ok-border: #86efac;
+
+    --srd-warn-bg: #fef3c7;
+    --srd-warn-fg: #92400e;
+    --srd-warn-border: #fcd34d;
+
+    --srd-off-bg: #f1f5f9;
+    --srd-off-fg: #475569;
+    --srd-off-border: #cbd5e1;
+
+    --srd-err-bg: #fee2e2;
+    --srd-err-fg: #991b1b;
+    --srd-err-border: #fca5a5;
+
+    --srd-primary-bg: #2563eb;
+    --srd-primary-fg: #ffffff;
+    --srd-secondary-bg: #ffffff;
+    --srd-secondary-fg: #1e293b;
+    --srd-kbd-bg: #e2e8f0;
+    --srd-kbd-fg: #0f172a;
+}
+
+:global([data-theme="dark"]) {
+    --srd-card-bg: rgba(255, 255, 255, 0.03);
+    --srd-ok-bg: rgba(34, 197, 94, 0.16);
+    --srd-ok-fg: #86efac;
+    --srd-ok-border: rgba(34, 197, 94, 0.4);
+
+    --srd-warn-bg: rgba(245, 158, 11, 0.16);
+    --srd-warn-fg: #fcd34d;
+    --srd-warn-border: rgba(245, 158, 11, 0.4);
+
+    --srd-off-bg: rgba(148, 163, 184, 0.12);
+    --srd-off-fg: #cbd5e1;
+    --srd-off-border: rgba(148, 163, 184, 0.3);
+
+    --srd-err-bg: rgba(239, 68, 68, 0.16);
+    --srd-err-fg: #fca5a5;
+    --srd-err-border: rgba(239, 68, 68, 0.45);
+
+    --srd-primary-bg: #3b82f6;
+    --srd-primary-fg: #ffffff;
+    --srd-secondary-bg: rgba(255, 255, 255, 0.06);
+    --srd-secondary-fg: #e2e8f0;
+    --srd-kbd-bg: rgba(255, 255, 255, 0.1);
+    --srd-kbd-fg: #f1f5f9;
+}
