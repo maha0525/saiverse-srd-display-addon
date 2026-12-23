@@ -23,6 +23,7 @@ const MAX_VRM_CACHE := 3
 const SETTINGS_PATH := "user://srd_viewer_settings.json"
 const RESTART_EXIT_CODE := 42
 const XR_LOST_RESTART_SEC := 1.5
+const XR_INIT_RETRY_SEC := 3.0
 
 var _along := Vector3(0.0, cos(TILT), -sin(TILT))
 var _out := Vector3(0.0, sin(TILT), cos(TILT))
@@ -89,6 +90,7 @@ var _elapsed_sec := 0.0
 var _supervised := false
 var _xr_healthy_once := false
 var _xr_invalid_sec := 0.0
+var _xr_init_retry_timer := 0.0
 var _restart_requested := false
 
 
@@ -101,6 +103,8 @@ func _ready() -> void:
 	_load_settings()
 	_build_scene()
 	_init_xr()
+	if _xr_init_retry_timer > 0.0:
+		return
 
 	# Optional standalone test override (without requiring WS backend)
 	var test_vrm := OS.get_environment("POC_VRM_PATH").strip_edges()
@@ -134,7 +138,6 @@ func _init_xr() -> void:
 	_xr = XRServer.find_interface("OpenXR")
 	print("[SRD-VIEWER] OpenXR interface=", _xr, " initialized=", _xr != null and _xr.is_initialized())
 	if _xr == null or not _xr.is_initialized():
-		push_warning("[SRD-VIEWER] OpenXR is not running: showing desktop preview camera.")
 		_preview_camera = Camera3D.new()
 		_preview_camera.projection = Camera3D.PROJECTION_FRUSTUM
 		_preview_camera.near = NEAR
@@ -142,6 +145,13 @@ func _init_xr() -> void:
 		add_child(_preview_camera)
 		_preview_camera.current = true
 		_update_preview_camera()
+		if _supervised:
+			push_warning("[SRD-VIEWER] OpenXR failed to initialize in supervised mode: scheduling clean restart in %.1fs." % XR_INIT_RETRY_SEC)
+			_status_label.text = "OpenXR waiting...\nRetrying shortly"
+			_status_label.visible = true
+			_xr_init_retry_timer = XR_INIT_RETRY_SEC
+		else:
+			push_warning("[SRD-VIEWER] OpenXR is not running: showing desktop preview camera.")
 		return
 
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
@@ -228,6 +238,12 @@ func _process(delta: float) -> void:
 				img.save_png(shot_path)
 		get_tree().quit()
 		return
+
+	if _xr_init_retry_timer > 0.0 and not _restart_requested:
+		_xr_init_retry_timer -= delta
+		if _xr_init_retry_timer <= 0.0:
+			_request_clean_restart("openxr_init_failed")
+			return
 
 	if _stage_pivot != null:
 		var layout_changed := false
