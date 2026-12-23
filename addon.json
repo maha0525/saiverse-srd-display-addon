@@ -1,0 +1,71 @@
+{
+  "name": "saiverse-srd-display-addon",
+  "display_name": {
+    "ja": "空間再現ディスプレイ (ELF-MN1)",
+    "en": "Spatial Reality Display (ELF-MN1)"
+  },
+  "description": {
+    "ja": "チャット画面のルームビューと連動し、Sony Spatial Reality Display (ELF-MN1) にペルソナの VRM アバターや内装背景を裸眼立体視で表示するアドオン。",
+    "en": "Displays the active chat Room View persona (VRM or standee card) and room interior in stereoscopic 3D on Sony Spatial Reality Display (ELF-MN1)."
+  },
+  "version": "0.1.0",
+  "manifest_version": 2,
+  "setup_version": 1,
+  "data_subdirs": {
+    "godot": "ELF-MN1 立体視ビューアの実行に使う Godot 4.8 実行ファイル置き場 (導入時に Godot 公式リリースから自動取得)"
+  },
+  "setup": {
+    "steps": [
+      {
+        "name": "Godot 4.8-stable (Windows x64) のダウンロード",
+        "type": "download_file",
+        "url": "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip",
+        "sha256": "a7e86c1dcbf8a1846f5f26c3d35a2bdd222459b5fc74c52f13f4422941e38001",
+        "dest_data": "godot/Godot_v4.8-stable_win64.exe.zip",
+        "os": ["windows"]
+      },
+      {
+        "name": "Godot 4.8-stable の展開",
+        "type": "python_script",
+        "script": "scripts/extract_godot.py",
+        "os": ["windows"]
+      }
+    ]
+  },
+  "uninstall": {
+    "steps": [
+      {
+        "name": "Godot 4.8 実行ファイルの削除",
+        "type": "remove_dir",
+        "path": "godot",
+        "target": "data"
+      }
+    ]
+  },
+  "params_schema": [
+    {
+      "key": "godot_exe_path",
+      "label": "Godot 4.8 実行ファイル (任意・空欄で自動検出)",
+      "description": "通常は空欄のまま永続データ配下 (~/.saiverse/user_data/addon_data/saiverse-srd-display-addon/godot/) の Godot 4.8 を自動で使います。別の Godot 4.8 実行ファイルを使いたい場合のみパスを指定してください。",
+      "type": "text",
+      "default": "",
+      "advanced": true
+    },
+    {
+      "key": "backend_ws_url",
+      "label": "ルームビュー状態ブリッジ URL",
+      "description": "SAIVerse 本体のローカル状態ブリッジ WebSocket URL。",
+      "type": "text",
+      "default": "ws://127.0.0.1:8000/api/room-view/live?role=viewer",
+      "advanced": true
+    },
+    {
+      "key": "srd_openxr_runtime_json",
+      "label": "OpenXR ランタイム JSON (任意・通常は空欄)",
+      "description": "通常は空欄にして OS のアクティブ OpenXR ランタイムを使います (Sony SRD ランタイムでは XR_RUNTIME_JSON を明示指定すると色分離が起きるため非推奨)。",
+      "type": "text",
+      "default": "",
+      "advanced": true
+    }
+  ]
+}
