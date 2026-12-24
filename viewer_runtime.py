@@ -13,8 +13,10 @@ import logging
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
@@ -49,6 +51,7 @@ def load_shared_runtime(addon_dir: Path):
 
 _viewer_lock = threading.Lock()
 _viewer_process: Optional[subprocess.Popen] = None
+_stop_signal_file: Optional[Path] = None
 _detected_ui_port: Optional[int] = None
 
 
@@ -355,55 +358,48 @@ def _viewer_state() -> Tuple[bool, Optional[int], bool]:
 
 
 def _stop_viewer_locked(*, managed_only: bool = False) -> Dict[str, Any]:
-    global _viewer_process
+    global _viewer_process, _stop_signal_file
     running, pid, managed = _viewer_state()
     if not running:
         _viewer_process = None
+        if _stop_signal_file is not None:
+            try:
+                _stop_signal_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+            _stop_signal_file = None
         return {"stopped": False, "was_running": False}
     if managed_only and not managed:
         return {"stopped": False, "was_running": True, "skipped_external": True, "pid": pid}
 
     proc = _viewer_process if managed else None
+    sig_file = _stop_signal_file if managed else None
     if sys.platform == "win32":
-        # Sony OpenXR ランタイムを詰まらせないよう、強制終了ではなく
+        # 監視スクリプト (launch_viewer.ps1) に明示的な停止シグナルファイルを渡している場合は
+        # それを先に立てる。待機中なら即座に終了し、Godot 起動途中／実行中ならスーパーバイザ自身が
+        # 追跡中の子プロセスへ WM_CLOSE を送って綺麗に閉じるため、起動途中の Godot を孤児化しない。
+        if sig_file is not None:
+            try:
+                sig_file.write_text("stop\n", encoding="utf-8")
+            except OSError:
+                LOGGER.debug("[srd-display] could not create stop signal file %s", sig_file, exc_info=True)
+
+        # 外部起動 (managed=False) やシグナル未使用経路でも安全に閉じられるよう、
         # SRD ビューア自身のウィンドウへ WM_CLOSE を送る (他の Godot プロセスには触れない)。
-        start_t = time.monotonic()
-        deadline = start_t + 7.0
+        deadline = time.monotonic() + 9.0
         last_sent = 0.0
-        saw_window = False
         while time.monotonic() < deadline:
             wins = _find_viewer_windows_windows()
-            if wins:
-                saw_window = True
-                if time.monotonic() - last_sent >= 1.0:
-                    _post_wm_close_windows([hwnd for hwnd, _ in wins])
-                    last_sent = time.monotonic()
+            if wins and (not managed or sig_file is None) and (time.monotonic() - last_sent >= 1.0):
+                _post_wm_close_windows([hwnd for hwnd, _ in wins])
+                last_sent = time.monotonic()
             proc_done = proc is None or proc.poll() is not None
-            # 監視スクリプトが ELF-MN1 待機中で Godot ウィンドウが無い場合 (起動直後の
-            # 1 秒猶予を過ぎてもウィンドウが現れない場合)、proc を終了させて綺麗に終わる。
-            if (
-                not wins
-                and not proc_done
-                and proc is not None
-                and (saw_window or (time.monotonic() - start_t >= 1.0))
-            ):
-                try:
-                    proc.terminate()
-                    proc.wait(timeout=2.0)
-                except subprocess.TimeoutExpired:
-                    try:
-                        proc.kill()
-                        proc.wait(timeout=1.5)
-                    except Exception:
-                        pass
-                except Exception:
-                    pass
-                proc_done = proc.poll() is not None
             if not wins and proc_done:
                 break
             time.sleep(0.25)
 
         if proc is not None and proc.poll() is None:
+            # 9 秒待っても終了しなかった場合のみ最終フォールバックで終了する
             try:
                 proc.terminate()
                 proc.wait(timeout=3.0)
@@ -428,14 +424,20 @@ def _stop_viewer_locked(*, managed_only: bool = False) -> Dict[str, Any]:
         except Exception:
             pass
 
+    if sig_file is not None:
+        try:
+            sig_file.unlink(missing_ok=True)
+        except OSError:
+            pass
     if proc is None or proc.poll() is not None:
         _viewer_process = None
+        _stop_signal_file = None
     still_running, _, _ = _viewer_state()
     return {"stopped": not still_running, "was_running": True, "pid": pid}
 
 
 def _launch_viewer_locked(*, ui_port: Optional[int] = None) -> Dict[str, Any]:
-    global _viewer_process
+    global _viewer_process, _stop_signal_file
     running, pid, _managed = _viewer_state()
     if running and pid is not None:
         return {"started": False, "already_running": True, "pid": pid}
@@ -452,7 +454,13 @@ def _launch_viewer_locked(*, ui_port: Optional[int] = None) -> Dict[str, Any]:
     env = _build_launch_env(params, ws_url)
     creationflags = 0
     supervised = bool(sys.platform == "win32" and LAUNCHER_PS1.is_file())
+    new_sig_file: Optional[Path] = None
     if supervised:
+        new_sig_file = Path(tempfile.gettempdir()) / f"saiverse_srd_stop_{uuid.uuid4().hex}.flag"
+        try:
+            new_sig_file.unlink(missing_ok=True)
+        except OSError:
+            pass
         cmd = [
             "powershell",
             "-NoProfile",
@@ -464,6 +472,8 @@ def _launch_viewer_locked(*, ui_port: Optional[int] = None) -> Dict[str, Any]:
             str(godot_exe),
             "-WsUrl",
             ws_url,
+            "-StopSignalFile",
+            str(new_sig_file),
         ]
         if env.get("XR_RUNTIME_JSON"):
             cmd.extend(["-OpenXrJson", env["XR_RUNTIME_JSON"]])
@@ -471,6 +481,7 @@ def _launch_viewer_locked(*, ui_port: Optional[int] = None) -> Dict[str, Any]:
     else:
         cmd = [str(godot_exe), "--path", str(VIEWER_DIR), "--xr-mode", "on"]
     _viewer_process = subprocess.Popen(cmd, env=env, creationflags=creationflags)
+    _stop_signal_file = new_sig_file
     return {
         "started": True,
         "already_running": False,

@@ -2,6 +2,7 @@
     [string]$GodotExe = $env:GODOT48_EXE,
     [string]$WsUrl = $env:SAIVERSE_WS_URL,
     [string]$OpenXrJson = $env:XR_RUNTIME_JSON,
+    [string]$StopSignalFile = '',
     [switch]$DesktopPreview,
     [switch]$NoWatch
 )
@@ -293,10 +294,17 @@ function Stop-SrdViewerGracefully([System.Diagnostics.Process]$proc) {
     }
 }
 
+function Test-StopRequested() {
+    return ($StopSignalFile -and (Test-Path -LiteralPath $StopSignalFile))
+}
+
 function Wait-ForElfMn1Online([bool]$requireSettle) {
     $loggedWaiting = $false
     $seenSince = $null
     while ($true) {
+        if (Test-StopRequested) {
+            return $null
+        }
         $mon = [SrdSupervisorNative]::FindElfMn1Monitor()
         if ($mon -ne $null) {
             if (-not $requireSettle) {
@@ -316,7 +324,7 @@ function Wait-ForElfMn1Online([bool]$requireSettle) {
             $seenSince = $null
             $requireSettle = $true
         }
-        Start-Sleep -Milliseconds 500
+        Start-Sleep -Milliseconds 250
     }
 }
 
@@ -329,14 +337,28 @@ Write-SupervisorLog "Starting supervised ELF-MN1 viewer (auto-recovery on power-
 
 try {
     while ($true) {
+        if (Test-StopRequested) {
+            Write-SupervisorLog "Stop signal received while idle. Exiting supervisor cleanly."
+            break
+        }
+
         $launchMon = Wait-ForElfMn1Online -requireSettle:$needSettle
+        if ($launchMon -eq $null) {
+            Write-SupervisorLog "Stop signal received while waiting for ELF-MN1. Exiting supervisor cleanly."
+            break
+        }
         $needSettle = $false
 
         # Ensure any previous xr_runtime_server finished releasing hardware before launch
         $xrWait = (Get-Date).AddSeconds(5)
         while ((Get-Date) -lt $xrWait) {
+            if (Test-StopRequested) { break }
             if (-not (Get-Process -Name 'xr_runtime_server' -ErrorAction SilentlyContinue)) { break }
             Start-Sleep -Milliseconds 250
+        }
+        if (Test-StopRequested) {
+            Write-SupervisorLog "Stop signal received before launch. Exiting supervisor cleanly."
+            break
         }
 
         Write-SupervisorLog "Launching Godot viewer for $($launchMon.DeviceName) rect=($($launchMon.Left),$($launchMon.Top),$($launchMon.Right),$($launchMon.Bottom))"
@@ -353,10 +375,19 @@ try {
         $deadXrServerSec = 0.0
         $misalignedSec = 0.0
         $recoveryReason = $null
+        $stopRequested = $false
 
         while (-not $currentProc.HasExited) {
-            Start-Sleep -Milliseconds 1000
-            if ($currentProc.HasExited) { break }
+            # Sleep 1000ms in 250ms slices so explicit stop signals take effect immediately
+            for ($slice = 0; $slice -lt 4; $slice++) {
+                if (Test-StopRequested) {
+                    $stopRequested = $true
+                    break
+                }
+                if ($currentProc.HasExited) { break }
+                Start-Sleep -Milliseconds 250
+            }
+            if ($stopRequested -or $currentProc.HasExited) { break }
 
             $elapsed = ((Get-Date) - $launchTime).TotalSeconds
             $mon = [SrdSupervisorNative]::FindElfMn1Monitor()
@@ -411,7 +442,12 @@ try {
             }
         }
 
-        if ($recoveryReason) {
+        if ($stopRequested) {
+            Write-SupervisorLog "Stop signal received; closing viewer gracefully and exiting supervisor."
+            Stop-SrdViewerGracefully -proc $currentProc
+            $currentProc = $null
+            break
+        } elseif ($recoveryReason) {
             Write-SupervisorLog "Recovery triggered: $recoveryReason -> closing viewer cleanly and restarting..."
             Stop-SrdViewerGracefully -proc $currentProc
             $currentProc = $null
@@ -436,12 +472,19 @@ try {
         while ($restartTimes.Count -gt 0 -and ($now - $restartTimes[0]).TotalSeconds -gt 60) {
             $restartTimes.RemoveAt(0)
         }
-        $delaySec = if ($restartTimes.Count -ge 4) { 5 } else { 1.5 }
-        Start-Sleep -Milliseconds ([int]($delaySec * 1000))
+        $delayMs = if ($restartTimes.Count -ge 4) { 5000 } else { 1500 }
+        $delayEnd = (Get-Date).AddMilliseconds($delayMs)
+        while ((Get-Date) -lt $delayEnd) {
+            if (Test-StopRequested) { break }
+            Start-Sleep -Milliseconds 250
+        }
     }
 } finally {
     if ($currentProc -and -not $currentProc.HasExited) {
         Write-SupervisorLog "Supervisor stopping; closing viewer gracefully..."
         Stop-SrdViewerGracefully -proc $currentProc
+    }
+    if ($StopSignalFile -and (Test-Path -LiteralPath $StopSignalFile)) {
+        Remove-Item -LiteralPath $StopSignalFile -Force -ErrorAction SilentlyContinue
     }
 }
