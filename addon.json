@@ -14,6 +14,16 @@
   "data_subdirs": {
     "godot": "ELF-MN1 立体視ビューアの実行に使う Godot 4.8 実行ファイル置き場 (導入時に Godot 公式リリースから自動取得)"
   },
+  "server_hooks": [
+    {
+      "event": "server_started",
+      "handler": "lifecycle_hooks:on_server_started"
+    },
+    {
+      "event": "server_shutdown",
+      "handler": "lifecycle_hooks:on_server_shutdown"
+    }
+  ],
   "setup": {
     "steps": [
       {
@@ -44,6 +54,13 @@
   },
   "params_schema": [
     {
+      "key": "auto_launch_on_startup",
+      "label": "SAIVerse 起動時にビューアを自動起動",
+      "description": "ON にすると、SAIVerse の起動と同時に ELF-MN1 ビューアを自動起動し、SAIVerse の終了時に一緒に閉じます。起動時に ELF-MN1 が未接続・電源 OFF の場合は裏で静かに待機し、電源が入ると自動で表示します。",
+      "type": "toggle",
+      "default": true
+    },
+    {
       "key": "godot_exe_path",
       "label": "Godot 4.8 実行ファイル (任意・空欄で自動検出)",
       "description": "通常は空欄のまま永続データ配下 (~/.saiverse/user_data/addon_data/saiverse-srd-display-addon/godot/) の Godot 4.8 を自動で使います。別の Godot 4.8 実行ファイルを使いたい場合のみパスを指定してください。",
@@ -53,10 +70,11 @@
     },
     {
       "key": "backend_ws_url",
-      "label": "ルームビュー状態ブリッジ URL",
-      "description": "SAIVerse 本体のローカル状態ブリッジ WebSocket URL。",
+      "label": "ルームビュー状態ブリッジ URL (任意・空欄で自動検出)",
+      "description": "空欄のときは起動中 SAIVerse のローカルポートへ自動接続します。接続先を手動指定したい場合のみ ws:// または wss:// URL を入力してください。",
       "type": "text",
-      "default": "ws://127.0.0.1:8000/api/room-view/live?role=viewer",
+      "default": "",
+      "placeholder": "ws://127.0.0.1:8000/api/room-view/live?role=viewer",
       "advanced": true
     },
     {
