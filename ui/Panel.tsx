@@ -38,6 +38,7 @@ interface SrdStatus {
     viewer_running: boolean;
     viewer_pid: number | null;
     viewer_managed: boolean;
+    auto_launch_on_startup: boolean;
     elf_mn1_connected: boolean;
     elf_mn1_device: string | null;
     godot_exe_configured: boolean;
@@ -78,15 +79,22 @@ function godotSourceLabel(source: string): string {
     }
 }
 
-export default function SrdDisplayPanel({ addonApiBase }: AddonPanelProps) {
+export default function SrdDisplayPanel({
+    addonApiBase,
+    onConfigChanged,
+}: AddonPanelProps) {
     const [status, setStatus] = useState<SrdStatus | null>(null);
     const [loading, setLoading] = useState<boolean>(true);
     const [busyAction, setBusyAction] = useState<"launch" | "stop" | "restart" | null>(null);
+    const [autoLaunch, setAutoLaunch] = useState<boolean>(true);
+    const [savingAutoLaunch, setSavingAutoLaunch] = useState<boolean>(false);
     const [error, setError] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const mountedRef = useRef<boolean>(true);
     const delayedRefreshRef = useRef<number | null>(null);
     const fetchAbortRef = useRef<AbortController | null>(null);
+    const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+    const pendingAutoLaunchSavesRef = useRef<number>(0);
 
     const fetchStatus = useCallback(async () => {
         fetchAbortRef.current?.abort();
@@ -103,6 +111,12 @@ export default function SrdDisplayPanel({ addonApiBase }: AddonPanelProps) {
             const data: SrdStatus = await res.json();
             if (!mountedRef.current) return;
             setStatus(data);
+            if (
+                pendingAutoLaunchSavesRef.current === 0 &&
+                typeof data.auto_launch_on_startup === "boolean"
+            ) {
+                setAutoLaunch(data.auto_launch_on_startup);
+            }
             setError(null);
         } catch (err) {
             if (!mountedRef.current) return;
@@ -118,6 +132,63 @@ export default function SrdDisplayPanel({ addonApiBase }: AddonPanelProps) {
             }
         }
     }, [addonApiBase]);
+
+    const handleAutoLaunchToggle = useCallback(
+        (next: boolean) => {
+            setAutoLaunch(next);
+            setError(null);
+            pendingAutoLaunchSavesRef.current += 1;
+            setSavingAutoLaunch(true);
+
+            const task = async () => {
+                try {
+                    const cfgUrl = `${addonApiBase}/config`;
+                    const curRes = await fetch(cfgUrl, { cache: "no-store" });
+                    if (!curRes.ok) {
+                        throw new Error(`HTTP ${curRes.status}`);
+                    }
+                    const curBody = (await curRes.json()) as {
+                        params?: Record<string, unknown>;
+                    };
+                    const merged = {
+                        ...(curBody.params ?? {}),
+                        auto_launch_on_startup: next,
+                    };
+                    const putRes = await fetch(cfgUrl, {
+                        method: "PUT",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ params: merged }),
+                    });
+                    if (!putRes.ok) {
+                        const errBody = (await putRes.json().catch(() => ({}))) as {
+                            detail?: string;
+                        };
+                        throw new Error(errBody.detail || `HTTP ${putRes.status}`);
+                    }
+                    await onConfigChanged?.();
+                } catch (err) {
+                    if (!mountedRef.current) return;
+                    setAutoLaunch(!next);
+                    setError(
+                        err instanceof Error
+                            ? `自動起動設定の保存に失敗しました: ${err.message}`
+                            : "自動起動設定の保存に失敗しました",
+                    );
+                } finally {
+                    pendingAutoLaunchSavesRef.current = Math.max(
+                        0,
+                        pendingAutoLaunchSavesRef.current - 1,
+                    );
+                    if (mountedRef.current && pendingAutoLaunchSavesRef.current === 0) {
+                        setSavingAutoLaunch(false);
+                    }
+                }
+            };
+
+            saveChainRef.current = saveChainRef.current.then(task, task);
+        },
+        [addonApiBase, onConfigChanged],
+    );
 
     useEffect(() => {
         mountedRef.current = true;
@@ -318,6 +389,18 @@ export default function SrdDisplayPanel({ addonApiBase }: AddonPanelProps) {
                 </button>
             </div>
 
+            <label style={styles.checkboxRow}>
+                <input
+                    type="checkbox"
+                    checked={autoLaunch}
+                    disabled={savingAutoLaunch}
+                    onChange={(e) => handleAutoLaunchToggle(e.target.checked)}
+                />
+                <span>
+                    SAIVerse 起動時にビューアを自動起動する（終了時に一緒に閉じます・ELF-MN1 未接続時は裏で待機）
+                </span>
+            </label>
+
             {!loading && !godotReady && (
                 <div style={styles.warnBox}>
                     Godot 4.8 実行ファイルが見つかりません。アドオンのセットアップを実行するか、詳細設定の
@@ -469,6 +552,16 @@ const styles: Record<string, React.CSSProperties> = {
     btnDisabled: {
         opacity: 0.45,
         cursor: "not-allowed",
+    },
+    checkboxRow: {
+        display: "flex",
+        alignItems: "flex-start",
+        gap: 8,
+        fontSize: 12,
+        lineHeight: 1.45,
+        color: "var(--text-primary, inherit)",
+        cursor: "pointer",
+        userSelect: "none",
     },
     warnBox: {
         padding: "8px 10px",
